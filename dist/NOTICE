@@ -1,0 +1,16 @@
+Nim Bindweb WASM IDE
+
+This product's workbench design, keymaps and design tokens (web/tokens.css)
+follow OpenIDEA (https://github.com/l0ng-ai/openidea), Copyright 2026 OpenIDEA
+contributors, licensed under the Apache License 2.0 (LICENSE-OpenIDEA-Apache-2.0.txt).
+
+It includes icons developed by JetBrains s.r.o. and contributors as part of
+the IntelliJ Platform (https://github.com/JetBrains/intellij-community),
+licensed under the Apache License 2.0. Copyright 2000-2026 JetBrains s.r.o.
+and contributors.
+
+Fonts: JetBrains Mono (Copyright 2020 The JetBrains Mono Project Authors) and
+Inter (Copyright 2020 The Inter Project Authors), SIL Open Font License 1.1
+(web/fonts/OFL-*.txt).
+
+Not affiliated with JetBrains. IntelliJ IDEA is a trademark of JetBrains s.r.o.

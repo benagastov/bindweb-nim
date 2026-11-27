@@ -1,12 +1,13 @@
 @echo off
+REM Double-click or run from CMD to start Nim BindWeb WASM IDE on Windows.
+REM Examples:
+REM   start.bat
+REM   start.bat -Dir "C:\Users\You\my-project"
+REM   start.bat -Static
 setlocal
-cd /d "%~dp0"
-
-where pwsh.exe >nul 2>nul
-if not errorlevel 1 (
-  pwsh.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-no-docker.ps1" %*
-  exit /b %errorlevel%
+set "SCRIPT_DIR=%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%start.ps1" %*
+if errorlevel 1 (
+  echo.
+  pause
 )
-
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-no-docker.ps1" %*
-exit /b %errorlevel%
