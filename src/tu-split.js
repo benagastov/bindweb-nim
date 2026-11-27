@@ -1,14 +1,14 @@
 /**
  * tu-split.js — split one oversized Nim C translation unit into N "codegen
- * units" that clang can compile in parallel (the rustc codegen-units idea).
+ * units" that wcc can compile in parallel (the rustc codegen-units idea).
  *
  * A Nim module that `include`s the whole app becomes one multi-megabyte C
- * file, and clang.wasm compiles a TU on one thread: QNote's main.nim.c
- * (6.6 MB) alone took 45 s while the other workers sat idle. Splitting it
- * puts that work on every worker.
+ * file, and cc.wasm compiles a TU on one thread: a large main.nim.c
+ * (6.6 MB) alone took 8 s while the other workers sat idle. Splitting it
+ * puts that work on every worker (8 s -> 2.9 s).
  *
  * Every part keeps all preprocessor lines, types, prototypes, `static`
- * items (clang drops the unused ones) and inline functions. Non-static
+ * items (the compiler drops the unused ones) and inline functions. Non-static
  * function bodies are dealt out to the parts by size; the other parts see
  * only their prototype. Non-static global variables are defined in part 0
  * and declared `extern` (initializer removed) in the rest.
@@ -205,7 +205,7 @@ export function splitTU(code, parts) {
   if (movable.length < parts) return null;
 
   // Largest-first onto the least-loaded part. Optimizer time grows faster
-  // than linearly with function size (QGraph's 239 KB blockBody alone made
+  // than linearly with function size (a 239 KB function body alone can make
   // its part twice as slow as the others), so big bodies weigh more.
   const cost = (k) => { const n = items[k].text.length; return n * (1 + n / 65536); };
   const owner = new Map();

@@ -9,7 +9,7 @@
  *   "name"       function/local names — this is what makes Chrome DevTools
  *                show readable Nim symbols in stack traces and the
  *                debugger;
- *   "producers"  toolchain metadata ("language: Nim", clang/wasm-ld
+ *   "producers"  toolchain metadata ("language: Nim", compiler/linker
  *                versions) — leaks exactly what built the binary.
  *
  * obfuscateWasm() drops both and injects one decoy custom section named

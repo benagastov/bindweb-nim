@@ -30,6 +30,16 @@ const textDecoder = new TextDecoder();
 /** Map the public area names onto the vfs area constants. */
 const AREAS = { project: AREA_WORKSPACE, site: AREA_SITE };
 
+/** build({optimize}) option: false/'' (off), 'O1'|'O2'|'O3'|'Os'|'Oz', or undefined for the page's choice. */
+function optimizeOption(optimize) {
+  if (optimize === undefined || optimize === null) return undefined;
+  if (optimize === false || optimize === '') return '';
+  if (!['O1', 'O2', 'O3', 'Os', 'Oz'].includes(optimize)) {
+    throw new TypeError(`optimize must be false or one of 'O1', 'O2', 'O3', 'Os', 'Oz' (got ${JSON.stringify(optimize)})`);
+  }
+  return optimize;
+}
+
 /**
  * Resolve a public area name ('project' | 'site') to a vfs area constant.
  *
@@ -217,6 +227,10 @@ export function installNimIDE(hooks) {
      * options.entry picks the .nim file the site boots (default main.nim).
      * It does not follow the entry a person picked in the GUI, so scripted
      * builds stay deterministic.
+     *
+     * options.optimize runs Binaryen on the result: 'O2' (speed), 'Os'
+     * (size), 'O1'/'O3'/'Oz', or false for none. Default: the page's
+     * Optimize setting (off unless changed).
      */
     async protectJavaScript(source, options = {}) {
       if (typeof source !== 'string') throw new TypeError('source must be JavaScript text');
@@ -231,7 +245,7 @@ export function installNimIDE(hooks) {
       });
       let result;
       try {
-        result = await hooks.runBuild({ javascript, entry: options.entry || 'main.nim' });
+        result = await hooks.runBuild({ javascript, entry: options.entry || 'main.nim', optimize: optimizeOption(options.optimize) });
       } finally {
         untap();
       }
@@ -261,7 +275,7 @@ export function installNimIDE(hooks) {
       });
       let result;
       try {
-        result = await hooks.runBuild({ entryOnly: true, javascript, entry: options.entry || 'main.nim' });
+        result = await hooks.runBuild({ entryOnly: true, javascript, entry: options.entry || 'main.nim', optimize: optimizeOption(options.optimize) });
       } finally {
         untap();
       }

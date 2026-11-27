@@ -96,11 +96,8 @@ const NIM_FLAGS = [
   '-d:useMalloc', '-d:wasm',
   // Nim 2.0 made --threads:on the DEFAULT. That pulls in std/typedthreads,
   // std/private/syslocks and threadtypes, which emit thread-local (__thread /
-  // NIM_THREADVAR) variables. The in-browser linker is wasm-ld from binji's
-  // LLVM 8.0.1 fork, which predates WebAssembly TLS relocations, so it rejects
-  // those objects at link time with:
-  //     wasm-ld: error: <obj>.o: invalid data symbol index
-  // (observed as w30.o = std/typedthreads.nim.c). There are no threads in this
+  // NIM_THREADVAR) variables, which the in-browser C compiler (wcc) has no
+  // WebAssembly TLS support for. There are no threads in this
   // single-threaded wasm target anyway, so turn them off explicitly: this drops
   // the thread TUs entirely and takes TLS symbols from 3 files to 0.
   '--threads:off',
@@ -128,7 +125,7 @@ const NIM_FLAGS = [
  * disables it.
  * ------------------------------------------------------------------------ */
 
-const NIM_CACHE_MAX = 8;
+const NIM_CACHE_MAX = 24; // a whole multi-module release (e.g. 9 CDN modules) stays cached
 const NIM_CACHE_ROOTS = ['/workspace', '/libs', '/nim', '/bindweb', '/project'];
 const NIM_CACHE_SKIP = new Set(['/project/cache', '/project/out.txt', '/project/err.txt']);
 
