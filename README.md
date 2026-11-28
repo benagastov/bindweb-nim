@@ -53,18 +53,6 @@ Your browser opens **`http://127.0.0.1:8471/`** automatically.
 
 ---
 
-## Security for Local & Server Folders (Option B)
-
-Every Option B backend (`ideserve.nim`, `ide_local_server.py`, `ide_fs_flask.py`) enforces the same safety rules:
-
-- **Explicit allowlist**: Only folders passed via `--dir` or listed in `workspaces.conf` are accessible.
-- **Loopback guard**: `--local-open` (zero-token convenience mode) is **only** permitted on `127.0.0.1` / `localhost` / `::1`; remote hosts require a strong token in `fs.token` (`X-IDE-Token`).
-- **Symlink containment**: Paths are canonicalized and refused if they escape the workspace root.
-- **Secret guard**: `.env`, `*.pem`, `*.key`, `*token*`, `*secret*`, and files containing high-entropy credentials or private keys are listed as locked and never sent to or overwritten by the browser.
-- **Safe deletes**: Removed files are moved to `.ide-trash/` instead of being permanently unlinked.
-
----
-
 ## Repository Layout
 
 | Path | Description |
