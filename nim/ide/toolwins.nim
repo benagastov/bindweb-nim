@@ -2,7 +2,8 @@
 ## Structure, Bookmarks, Run, Problems, Find, TODO and Preview.
 
 import std/[strutils, json, tables, sets, algorithm]
-import dom, state, layout, actions, popups, project, symbols, insight, lexer, editor, edit, textbuf
+import dom, state, layout, actions, popups, project, symbols, insight, lexer, editor, edit, textbuf,
+       content_ui, media_ui
 
 # ============================================================== Project ==
 
@@ -820,6 +821,10 @@ proc registerToolWindows*() =
       renderEntitiesNow())
   discard registerToolWindow("bookmarks", "Bookmarks", "toolwindows/bookmarks", "toolwindow.bookmarks", sideLeft,
     buildBookmarks, proc() = renderBookmarks())
+  discard registerToolWindow("pages", "Pages & Posts", "toolwindows/pages", "toolwindow.pages", sideLeft,
+    buildPagesPosts, proc() = renderPagesPosts(force = true))
+  discard registerToolWindow("media", "Media Library", "toolwindows/media", "toolwindow.media", sideLeft,
+    buildMediaLibrary, proc() = renderMediaLibrary(force = true))
   discard registerToolWindow("run", "Run", "toolwindows/run", "toolwindow.run", sideBottom, buildRun)
   discard registerToolWindow("problems", "Problems", "toolwindows/problems", "toolwindow.problems", sideBottom,
     buildProblems, proc() = renderProblems())

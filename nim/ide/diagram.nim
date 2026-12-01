@@ -6,7 +6,7 @@
 
 import std/[tables, sets, strutils, math, algorithm]
 import ../jsval, ../host, ../geometry, ../canvas, ../painter, ../graph
-import dom, state, textbuf, edit, popups, project, symbols, lexer, fuzzy, toolwins, arch_router, arch_web
+import dom, state, actions, textbuf, edit, popups, project, symbols, lexer, fuzzy, toolwins, arch_router, arch_web
 
 proc now(): float = perfNow()
 
@@ -1079,7 +1079,13 @@ proc buildDiagramDom() =
       ds.scroller.focus(preventScroll = true))
   searchWrap.appendChild(ds.searchInput)
 
-  ds.toolbar.kids(seg, div0("diag-sep"), ds.btnScope, div0("diag-sep"),
+  let btnPages = h("button", "diag-btn accent")
+  btnPages.appendChild(icon("toolwindows/pages", "ic"))
+  btnPages.appendChild(span("", "Pages & Posts"))
+  btnPages.setAttribute("title", "Open Pages & Posts tool window (Alt+Shift+P)")
+  btnPages.onClick(proc() = discard runById("toolwindow.pages"))
+
+  ds.toolbar.kids(seg, div0("diag-sep"), btnPages, ds.btnScope, div0("diag-sep"),
                   ds.btnDir, btnLayout, btnFit, btnZoomOut, ds.zoomLabel, btnZoomIn,
                   div0("diag-sep"), btnRefresh, searchWrap, div0("diag-fill"), btnExport)
 

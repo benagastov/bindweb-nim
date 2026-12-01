@@ -2,7 +2,7 @@
 ## orthogonal edge router, and Web Routes analyzer.
 ##   nim c -r --hints:off --path:nim tests/core_test.nim
 import std/[strutils, tables]
-import ../nim/ide/[textbuf, lexer, symbols, state, edit, fuzzy, arch_router, arch_web]
+import ../nim/ide/[textbuf, lexer, symbols, state, edit, fuzzy, arch_router, arch_web, content_model, media_model]
 
 var failed = 0
 template check(name: string, cond: bool) =
@@ -282,5 +282,94 @@ def update_note(note_id):
   for r in fg.routes:
     if r.path == "/api/notes/:note_id" and "POST" in r.methods and r.framework == "flask": sawFlaskParam = true
   check "web: Flask <int:note_id> normalized to :note_id", sawFlaskParam
+
+block pagesAndMedia:
+  let sources = @[
+    WebSourceFile(path: "server.nim", text: """
+import asynchttpserver
+proc handle(req: Request, path: string) =
+  if path == "/" and req.reqMethod == HttpGet: discard
+  if path == "/about" and req.reqMethod == HttpGet: discard
+  if path == "/posts/hello-world" and req.reqMethod == HttpGet: discard
+"""),
+    WebSourceFile(path: "pages/about.html", text: """
+<!doctype html><html><head><title>About Us</title><meta name="status" content="published"><meta name="slug" content="/about"></head><body><h1>About</h1><p>Welcome to our site.</p></body></html>
+"""),
+    WebSourceFile(path: "pages/team.html", text: """
+<!doctype html><html><head><title>Team</title><meta name="parent" content="/about"><meta name="status" content="draft"></head><body><h1>Team</h1></body></html>
+"""),
+    WebSourceFile(path: "posts/hello-world.md", text: """
+---
+title: Hello World
+slug: /posts/hello-world
+status: published
+date: 2026-11-30
+categories: News, Updates
+tags: nim, wasm
+---
+# Hello World
+First blog post content here.
+"""),
+    WebSourceFile(path: "README.md", text: "# Project Readme\nShould be skipped.")
+  ]
+  let wg = analyzeWebRouting(sources)
+  let cat = analyzeContent(sources, wg)
+  check "content: discovers pages & posts while skipping README.md",
+    cat.pageCount == 2 and cat.postCount == 1 and cat.items.len == 3
+  check "content: counts statuses and collects categories/tags",
+    cat.publishedCount == 2 and cat.draftCount == 1 and "News" in cat.categories and "nim" in cat.tags
+  var aboutLinked = false
+  var teamDepth = 0
+  var postLinked = false
+  for it in cat.items:
+    if it.path == "pages/about.html": aboutLinked = it.routePath == "/about"
+    if it.path == "pages/team.html": teamDepth = it.depth
+    if it.path == "posts/hello-world.md": postLinked = it.routePath == "/posts/hello-world" and it.kind == ckPost
+  check "content: pairs pages & posts with Web Routes and resolves hierarchy depth",
+    aboutLinked and teamDepth == 1 and postLinked
+  let newPg = scaffoldNewPage("Contact Us", "", "/about", "draft", "html")
+  check "content: scaffolds new HTML page with meta tags & parent folder",
+    newPg.path == "pages/about/contact-us.html" and "<title>Contact Us</title>" in newPg.content and
+    "content=\"draft\"" in newPg.content and "content=\"about\"" in newPg.content
+  let newPost = scaffoldNewPost("Release Notes", "", "Releases", "v2, ide", "published", "2026-11-30", "md")
+  check "content: scaffolds new Markdown post with YAML frontmatter",
+    newPost.path == "posts/release-notes.md" and "title: \"Release Notes\"" in newPost.content and
+    "tags: [v2, ide]" in newPost.content
+  let patchedMd = applyQuickEdit(newPost.content, newPost.path, "Release 2.1", "/posts/release-2-1", "draft", "News", "wasm", "")
+  check "content: Quick Edit patches Markdown frontmatter",
+    "title: \"Release 2.1\"" in patchedMd and "status: draft" in patchedMd and "slug: \"/posts/release-2-1\"" in patchedMd
+  let patchedHtml = applyQuickEdit(newPg.content, newPg.path, "Reach Out", "/contact", "published", "", "", "")
+  check "content: Quick Edit patches HTML title & meta",
+    "<title>Reach Out</title>" in patchedHtml and "content=\"published\"" in patchedHtml
+  var postItem = cat.items[0]
+  for it in cat.items:
+    if it.path == "posts/hello-world.md": postItem = it
+  check "content: generates Nim and Flask route snippets",
+    "if path == \"/posts/hello-world\"" in routeSnippetFor(postItem, "nim") and
+    "@app.get(\"/posts/hello-world\")" in routeSnippetFor(postItem, "flask")
+
+  check "media: classifies image/video/audio/font/pdf",
+    classifyMedia("media/hero.png") == mkImage and classifyMedia("media/demo.mp4") == mkVideo and
+    classifyMedia("media/bgm.mp3") == mkAudio and classifyMedia("media/inter.woff2") == mkFont and
+    classifyMedia("media/brochure.pdf") == mkDoc
+  check "media: formats sizes cleanly", formatMediaSize(512) == "512 B" and formatMediaSize(2048) == "2.0 KB"
+  var metaMap = initTable[string, MediaMeta]()
+  metaMap["media/hero.png"] = MediaMeta(title: "Hero Banner", alt: "App screenshot", caption: "Main view")
+  let parsedMeta = parseMediaMetaMap(serializeMediaMetaMap(metaMap))
+  check "media: metadata JSON round-trip", parsedMeta["media/hero.png"].alt == "App screenshot" and parsedMeta["media/hero.png"].caption == "Main view"
+  let mediaItems = collectMediaItems(@[
+    (path: "media/hero.png", size: 4096, dir: false, secret: false),
+    (path: "media/intro.mp3", size: 12000, dir: false, secret: false),
+    (path: "main.nim", size: 300, dir: false, secret: false),
+    (path: "media", size: 0, dir: true, secret: false)
+  ], parsedMeta)
+  check "media: collects media files and ignores Nim sources & directories", mediaItems.len == 2
+  let heroItem = if mediaItems[0].path == "media/hero.png": mediaItems[0] else: mediaItems[1]
+  check "media: context-aware HTML/Markdown/CSS snippets",
+    "<figure>" in snippetHtml(heroItem) and "alt=\"App screenshot\"" in snippetHtml(heroItem) and
+    "![App screenshot](media/hero.png)" == snippetMarkdown(heroItem) and
+    "url('media/hero.png')" == snippetForPath(heroItem, "styles.css") and
+    "<figure>" in snippetForPath(heroItem, "pages/home.html") and
+    "\"media/hero.png\"" == snippetForPath(heroItem, "main.nim")
 
 quit(if failed == 0: 0 else: 1)

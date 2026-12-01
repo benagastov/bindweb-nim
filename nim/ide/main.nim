@@ -6,7 +6,8 @@
 import std/[strutils, json, tables, sets]
 import ../web/qweb
 import dom, state, actions, layout, popups, project, editor, edit, textbuf, lexer, symbols, insight,
-       workbench, toolwins, navigation, templates, diagram, examples_data
+       workbench, toolwins, navigation, templates, diagram, examples_data,
+       content_model, content_ui, media_ui
 
 {.pragma: wexport, exportc,
   codegenDecl: "__attribute__((export_name(\"$2\"))) $1 $2$3".}
@@ -32,6 +33,7 @@ proc canEdit(): bool = hasDoc() and not active.readOnly
 proc changed() =
   docChanged()
   afterChange()
+  schedulePagesPostsRefresh()
   if refreshDiagramHook != nil: refreshDiagramHook()
 
 # ------------------------------------------------------------- theme --
@@ -81,6 +83,10 @@ proc inspectFile(d: Doc, quiet = false) =
   let path = d.path
   setStatusMessage("Checking " & baseName(path) & "…", "busy")
   tc("check", path, d.buf.text, proc(j: JsonNode) =
+    if j{"skippedNative"}.getBool:
+      setProblems(@[], path)
+      setStatusMessage("Native server module (" & baseName(path) & ") — check natively with nim check", "ok")
+      return
     let raw = j{"stderr"}.getStr & "\n" & j{"stdout"}.getStr
     var list: seq[Problem]
     for p in parseCompilerOutput(raw):
@@ -120,7 +126,15 @@ proc runFile(path: string) =
       setProblems(list, path)
       if diagramCompilerHook != nil: diagramCompilerHook(raw, path, 0)
       if j{"ok"}.getBool:
-        consoleLog("Process started: " & path & " (compiled in " & j{"seconds"}.getStr & " s)", "ok")
+        let resolved = j{"resolvedPath"}.getStr
+        if j{"skippedNative"}.getBool:
+          setPreviewTitle(path & " (native server)")
+          consoleLog("Native server module: run locally with nim c -r " & path, "info")
+        elif resolved.len > 0:
+          setPreviewTitle(resolved & " (preview for " & baseName(path) & ")")
+          consoleLog("Process started: " & resolved & " (compiled in " & j{"seconds"}.getStr & " s)", "ok")
+        else:
+          consoleLog("Process started: " & path & " (compiled in " & j{"seconds"}.getStr & " s)", "ok")
       else:
         let err = j{"error"}.getStr
         if err.len > 0: consoleLog(err, "error")
@@ -522,6 +536,8 @@ proc refreshProjectImpl() =
     renderTodo()
     renderEntities()
     renderBookmarks()
+    renderPagesPosts()
+    renderMediaLibrary()
     if refreshDiagramHook != nil: refreshDiagramHook())
 
 # ------------------------------------------------------------ actions --
@@ -764,6 +780,9 @@ proc registerAll() =
   reg("file.settings", "Settings…", "File", openSettings, icon = "general/settings")
   reg("file.new", "New File…", "File", proc() = newFile(false), icon = "general/add")
   reg("file.newFolder", "New Directory…", "File", proc() = newFile(true), icon = "nodes/folder")
+  reg("content.newPage", "New Page…", "File", proc() = openNewContentDialog(ckPage), icon = "toolwindows/pages")
+  reg("content.newPost", "New Post…", "File", proc() = openNewContentDialog(ckPost), icon = "fileTypes/markdown")
+  reg("media.upload", "Upload to Media Library…", "File", triggerMediaUpload, icon = "toolwindows/media")
   reg("file.upload", "Upload Files…", "File", proc() =
     let input = h("input")
     input.typ = "file"
@@ -912,6 +931,13 @@ proc startIde() =
   setStatusMessage("Loading the project…", "busy")
   loadProject(proc() =
     restoreLayout()
+    let (hasEntryAfter, entryAfter) = storageGet("nimide.entryAfterLoad")
+    if hasEntryAfter and entryAfter.len > 0:
+      discard storageSet("nimide.entryAfterLoad", "")
+      if files.hasKey(entryAfter):
+        buildEntry = entryAfter
+        if not runConfigText.isNil: runConfigText.text = buildEntry
+        storeLayout()
     let (hasAfter, afterPath) = storageGet("nimide.openAfterLoad")
     if hasAfter and afterPath.len > 0:
       discard storageSet("nimide.openAfterLoad", "")

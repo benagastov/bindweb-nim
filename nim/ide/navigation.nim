@@ -681,7 +681,7 @@ proc openSettings*() =
 # --------------------------------------------------------- Main menu --
 
 const Menus* = [
-  ("File", @["file.new", "file.newFolder", "file.upload", "file.save", "-", "file.openExample",
+  ("File", @["file.new", "file.newFolder", "content.newPage", "content.newPost", "media.upload", "file.upload", "file.save", "-", "file.openExample",
              "file.openServerFolder", "file.openBrowserProject", "-", "file.exportProject", "file.exportSite",
              "-", "file.settings"]),
   ("Edit", @["editor.undo", "editor.redo", "-", "editor.cut", "editor.copy", "editor.paste", "code.pasteFromHistory",
@@ -689,7 +689,7 @@ const Menus* = [
              "find.replaceInFile", "find.inPath", "find.replaceInPath", "-", "code.addCaretNextOccurrence",
              "code.selectAllOccurrences", "code.extendSelection", "code.shrinkSelection", "-", "code.duplicateLine",
              "code.deleteLine", "code.joinLines", "code.toggleCase"]),
-  ("View", @["view.toolWindows", "toolwindow.hideAll", "-", "diagram.showRoutes",
+  ("View", @["view.toolWindows", "toolwindow.pages", "toolwindow.media", "toolwindow.hideAll", "-", "diagram.showRoutes",
              "-", "view.quickSwitchScheme", "editor.increaseFontSize",
              "editor.decreaseFontSize", "editor.toggleSoftWrap", "editor.toggleParamHints", "view.showWhitespace"]),
   ("Navigate", @["navigate.back", "navigate.forward", "-", "navigate.searchEverywhere", "navigate.gotoClass",

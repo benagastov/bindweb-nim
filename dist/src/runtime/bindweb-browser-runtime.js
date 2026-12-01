@@ -16,6 +16,7 @@ export function createBindwebRunner(outputContainer) {
     const elements = []; elements[0] = outputContainer || document.body;
     const freeHandles = [];
     let nextHandle = 1;
+    let nextFetchId = 1;
     function allocHandle(el) {
         const h = freeHandles.length ? freeHandles.pop() : nextHandle++;
         elements[h] = el;
@@ -181,23 +182,26 @@ export function createBindwebRunner(outputContainer) {
         }
 ,
         bindweb_fetch_get: (url_ptr, url_len, headers_ptr, headers_len) => {
+            const id = nextFetchId++;
             const url = decoder.decode(new Uint8Array(memory.buffer, url_ptr, url_len));
             const headers = decoder.decode(new Uint8Array(memory.buffer, headers_ptr, headers_len));
-            let h = {}; try { h = JSON.parse(headers); } catch(e) {} fetch(url, { headers: h }).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
+            let h = {}; try { h = JSON.parse(headers); } catch(e) {} Promise.resolve().then(() => fetch(url, { headers: h })).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
         }
 ,
         bindweb_fetch_post: (url_ptr, url_len, body_ptr, body_len, headers_ptr, headers_len) => {
+            const id = nextFetchId++;
             const url = decoder.decode(new Uint8Array(memory.buffer, url_ptr, url_len));
             const body = decoder.decode(new Uint8Array(memory.buffer, body_ptr, body_len));
             const headers = decoder.decode(new Uint8Array(memory.buffer, headers_ptr, headers_len));
-            let h = {}; try { h = JSON.parse(headers); } catch(e) {} fetch(url, { method: 'POST', body: body, headers: h }).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
+            let h = {}; try { h = JSON.parse(headers); } catch(e) {} Promise.resolve().then(() => fetch(url, { method: 'POST', body: body, headers: h })).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
         }
 ,
         bindweb_fetch_patch: (url_ptr, url_len, body_ptr, body_len, headers_ptr, headers_len) => {
+            const id = nextFetchId++;
             const url = decoder.decode(new Uint8Array(memory.buffer, url_ptr, url_len));
             const body = decoder.decode(new Uint8Array(memory.buffer, body_ptr, body_len));
             const headers = decoder.decode(new Uint8Array(memory.buffer, headers_ptr, headers_len));
-            let h = {}; try { h = JSON.parse(headers); } catch(e) {} fetch(url, { method: 'PATCH', body: body, headers: h }).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
+            let h = {}; try { h = JSON.parse(headers); } catch(e) {} Promise.resolve().then(() => fetch(url, { method: 'PATCH', body: body, headers: h })).then(r => r.text().then(d => ({ ok: r.ok, status: r.status, statusText: r.statusText, data: d }))).then(res => { if(res.ok) push_event_fetch_SUCCESS(id, res.data); else push_event_fetch_ERROR(id, res.data && res.data.length ? res.data : (res.status + ' ' + res.statusText)); }).catch(e => push_event_fetch_ERROR(id, e.toString())); return id;
         }
 ,
         bindweb_image_load: (src_ptr, src_len) => {
@@ -444,30 +448,36 @@ export function createBindwebRunner(outputContainer) {
 
         function push_event_fetch_SUCCESS(id, data) {
         if (event_u8.buffer !== memory.buffer) refreshViews();
-        if (event_offset_view[0] + 4096 > EVENT_BUFFER_SIZE) { console.warn('Event buffer full'); return; }
+        let enc1 = text_encoder.encode(String(data ?? ''));
+        const maxPay = Math.max(0, EVENT_BUFFER_SIZE - event_offset_view[0] - 64);
+        if (maxPay < 64) { console.warn('Event buffer full'); return; }
+        if (enc1.length > maxPay) enc1 = enc1.subarray(0, maxPay);
         let pos = event_offset_view[0]; const start_pos = pos;
         event_u8[pos] = 16; pos += 4;
         event_i32[pos >> 2] = id; pos += 4;
-        const enc1 = text_encoder.encode(data);
         event_i32[pos >> 2] = enc1.length; pos += 4;
         new Uint8Array(memory.buffer, event_buffer_ptr_val + pos).set(enc1); pos += (enc1.length + 3) & ~3;
         const len = pos - start_pos;
         event_u8[start_pos + 2] = len & 0xFF; event_u8[start_pos + 3] = (len >> 8) & 0xFF;
         event_offset_view[0] = pos;
+        _triggerUpdate();
     }
 
         function push_event_fetch_ERROR(id, error) {
         if (event_u8.buffer !== memory.buffer) refreshViews();
-        if (event_offset_view[0] + 4096 > EVENT_BUFFER_SIZE) { console.warn('Event buffer full'); return; }
+        let enc1 = text_encoder.encode(String(error ?? ''));
+        const maxPay = Math.max(0, EVENT_BUFFER_SIZE - event_offset_view[0] - 64);
+        if (maxPay < 64) { console.warn('Event buffer full'); return; }
+        if (enc1.length > maxPay) enc1 = enc1.subarray(0, maxPay);
         let pos = event_offset_view[0]; const start_pos = pos;
         event_u8[pos] = 17; pos += 4;
         event_i32[pos >> 2] = id; pos += 4;
-        const enc1 = text_encoder.encode(error);
         event_i32[pos >> 2] = enc1.length; pos += 4;
         new Uint8Array(memory.buffer, event_buffer_ptr_val + pos).set(enc1); pos += (enc1.length + 3) & ~3;
         const len = pos - start_pos;
         event_u8[start_pos + 2] = len & 0xFF; event_u8[start_pos + 3] = (len >> 8) & 0xFF;
         event_offset_view[0] = pos;
+        _triggerUpdate();
     }
 
         function push_event_wgpu_ADAPTER_READY(handle) {

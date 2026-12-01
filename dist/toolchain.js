@@ -222,6 +222,63 @@ async function loadLibs() {
 
 function wasmPathFor(path) { return path.replace(/\.nim$/, '.wasm'); }
 
+const NATIVE_ONLY_IMPORT_RE = /\b(?:asynchttpserver|asyncdispatch|asyncnet|nativesockets|posix|osproc|jester|prologue|mummy|httpbeast|httpserver|db_sqlite|db_postgres|db_mysql)\b/;
+
+/** True when a Nim source imports native OS/POSIX networking modules not present in nim.wasm. */
+function isNativeServerNim(source) {
+  const text = String(source || '');
+  if (!text) return false;
+  let guarded = false;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/#.*$/, '');
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^when\b/.test(trimmed)) {
+      if (/\b(?:wasm|emscripten|js)\b/.test(trimmed)) guarded = true;
+      continue;
+    }
+    if (/^\S/.test(line)) guarded = false;
+    if (!guarded && /^(?:import|from)\b/.test(trimmed) && NATIVE_ONLY_IMPORT_RE.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Pick the best BindWeb WASM client .nim entry when a project mixes native server + WASM client files. */
+function findBindwebClientEntry(projectFiles, wasmNimPaths) {
+  if (!wasmNimPaths || !wasmNimPaths.size) return '';
+  const htmlFiles = (projectFiles || [])
+    .filter((f) => f && f.path && /\.html?$/i.test(f.path) && f.data)
+    .sort((a, b) => {
+      const rank = (p) => (p === 'web/index.html' ? 0 : p === 'index.html' ? 1 : p === 'templates/index.html' ? 2 : 3);
+      return rank(a.path) - rank(b.path) || a.path.localeCompare(b.path);
+    });
+  for (const hf of htmlFiles) {
+    const html = dec.decode(hf.data);
+    const m = html.match(/<meta\s+[^>]*name=["']bindweb-entry["'][^>]*content=["']([^"']+)["']/i)
+      || html.match(/<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']bindweb-entry["']/i);
+    if (m && m[1] && wasmNimPaths.has(m[1].trim())) return m[1].trim();
+  }
+  for (const pref of ['client/app.nim', 'main.nim']) {
+    if (wasmNimPaths.has(pref)) return pref;
+  }
+  const sorted = [...wasmNimPaths].sort();
+  return sorted.find((p) => p.startsWith('client/')) || sorted[0] || '';
+}
+
+function renderNativeServerNotice(outputEl, path) {
+  outputEl.innerHTML = '';
+  const card = document.createElement('div');
+  card.style.cssText = 'padding:20px; font-family:system-ui,sans-serif; color:#e6edf3; line-height:1.55; max-width:560px;';
+  card.innerHTML = `<div style="background:#161b26; border:1px solid #30384a; border-radius:10px; padding:16px 18px;">
+    <div style="font-weight:600; font-size:15px; margin-bottom:6px; color:#93c5fd;">Native Nim Server Module</div>
+    <div style="font-size:13px; color:#cbd5e1; margin-bottom:10px;"><code>${String(path).replace(/[<>&]/g, '')}</code> imports native OS networking (<code>asynchttpserver</code> / POSIX sockets), which runs on the host OS rather than inside the browser's WebAssembly sandbox.</div>
+    <div style="font-size:12px; color:#94a3b8; background:#0d1117; border:1px solid #262e3d; border-radius:6px; padding:8px 10px; font-family:monospace;">nim c -r ${String(path).replace(/[<>&]/g, '')}</div>
+  </div>`;
+  outputEl.appendChild(card);
+}
+
 function compileSummary(result) {
   const raw = [result.error, result.nimStderr, result.nimStdout, result.cLog].filter((s) => s && s.trim()).join('\n');
   return { stage: result.stage, raw };
@@ -248,12 +305,40 @@ async function performBuild(options = {}) {
   if (saveHook) await saveHook();
   const projectFiles = await workspaceFiles();
   const nimFiles = projectFiles.filter((f) => f.path.endsWith('.nim'));
-  const nimPaths = new Set(nimFiles.map((f) => f.path));
-  let entry = options.entry || 'main.nim';
-  if (!nimPaths.has(entry)) entry = nimPaths.has('main.nim') ? 'main.nim' : (options.open && nimPaths.has(options.open) ? options.open : '');
-  if (!entry) return { ok: false, summary: 'Nothing to build: add main.nim to the project.', deployed: [], skipped: [] };
-  const queue = options.entryOnly ? [entry] : [entry, ...[...nimPaths].filter((p) => p !== entry).sort()];
   const data = new Map(nimFiles.map((f) => [f.path, f.data]));
+  const wasmNimPaths = new Set();
+  const nativeServerPaths = [];
+  for (const f of nimFiles) {
+    if (isNativeServerNim(dec.decode(f.data))) nativeServerPaths.push(f.path);
+    else wasmNimPaths.add(f.path);
+  }
+  for (const np of nativeServerPaths.sort()) {
+    log(`build: skipping native OS server module ${np} (compile natively with: nim c -r ${np})`, 'info');
+  }
+  const requestedEntry = options.entry || 'main.nim';
+  let entry = requestedEntry;
+  if (!wasmNimPaths.has(entry)) {
+    const fallback = findBindwebClientEntry(projectFiles, wasmNimPaths);
+    if (fallback && nativeServerPaths.includes(requestedEntry)) {
+      log(`build: ${requestedEntry} is a native Nim server (uses POSIX/sockets) — building BindWeb WASM client ${fallback} for Site preview`, 'info');
+      entry = fallback;
+    } else if (options.open && wasmNimPaths.has(options.open)) {
+      entry = options.open;
+    } else {
+      entry = fallback;
+    }
+  }
+  if (!entry) {
+    return {
+      ok: false,
+      summary: nativeServerPaths.length
+        ? 'No BindWeb WASM client .nim files found (only native server modules exist; run them natively with nim c -r).'
+        : 'Nothing to build: add main.nim to the project.',
+      deployed: [],
+      skipped: [],
+    };
+  }
+  const queue = options.entryOnly ? [entry] : [entry, ...[...wasmNimPaths].filter((p) => p !== entry).sort()];
   const optimize = OPTIMIZE_LEVELS.includes(options.optimize) ? options.optimize : '';
   const compiler = await getCompiler();
   const deployed = [];
@@ -302,7 +387,7 @@ async function performBuild(options = {}) {
     await writeFile(AREA_SITE, 'nim-runtime/boot.js', SITE_BOOT_JS);
   }
   for (const rec of await listFiles(AREA_SITE).catch(() => [])) {
-    if (!rec.isDir && rec.path.endsWith('.wasm') && !nimPaths.has(rec.path.replace(/\.wasm$/, '.nim'))) {
+    if (!rec.isDir && rec.path.endsWith('.wasm') && !wasmNimPaths.has(rec.path.replace(/\.wasm$/, '.nim'))) {
       await deletePath(AREA_SITE, rec.path);
     }
   }
@@ -332,6 +417,64 @@ async function runBuild(options = {}) {
 /* --------------------------------------------------------------- the API -- */
 
 let siteUrls = [];
+const mediaUrls = new Map();
+
+function mediaMimeFor(path) {
+  const m = mimeFor(path);
+  if (m && m !== 'application/octet-stream') return m;
+  const ext = String(path || '').toLowerCase().split('.').pop();
+  const extra = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', bmp: 'image/bmp', avif: 'image/avif',
+    mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4',
+    mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac',
+    pdf: 'application/pdf', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+  };
+  return extra[ext] || 'application/octet-stream';
+}
+
+function sanitizeMediaName(name) {
+  const base = String(name || 'file').replace(/\\/g, '/').split('/').pop() || 'file';
+  const clean = base.replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/^\.+/, '');
+  return clean || 'media-file';
+}
+
+async function readMediaBytes(path) {
+  if (serverMode()) {
+    if (serverFiles.has(path)) return serverFiles.get(path);
+    const j = await fsOp('read', { path });
+    if (j && typeof j.text === 'string') return enc.encode(j.text);
+    return null;
+  }
+  return readFile(AREA_WORKSPACE, path);
+}
+
+async function uploadMediaFiles(fileList, base = 'media') {
+  const prefix = String(base || 'media').replace(/^\/+|\/+$/g, '');
+  const done = [];
+  for (const f of Array.from(fileList || [])) {
+    const clean = sanitizeMediaName(f.name);
+    const path = prefix ? `${prefix}/${clean}` : clean;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    if (serverMode()) {
+      if (isLikelyBinary(bytes)) {
+        log(`media upload: ${path} is binary; local/server folders accept text/SVG files only`, 'warn');
+        continue;
+      }
+      await fsOp('write', { path, text: dec.decode(bytes) });
+      serverFiles.set(path, bytes);
+    } else {
+      await writeFile(AREA_WORKSPACE, path, bytes);
+    }
+    if (mediaUrls.has(path)) {
+      const oldUrl = mediaUrls.get(path);
+      mediaUrls.delete(path);
+      setTimeout(() => URL.revokeObjectURL(oldUrl), 5000);
+    }
+    done.push(path);
+  }
+  return done;
+}
 
 window.IdeToolchain = {
   start(cb) { start().then((ok) => reply(cb, { ok })); },
@@ -419,6 +562,13 @@ window.IdeToolchain = {
   check(path, source, cb) {
     readyPromise.then(async (ok) => {
       if (!ok) return reply(cb, { ok: false, error: 'the compiler is not loaded' });
+      if (isNativeServerNim(source)) {
+        return reply(cb, {
+          ok: true, skippedNative: true, stderr: '',
+          stdout: `Native Nim server module (${path}) uses OS/POSIX networking — check natively with: nim check ${path}`,
+          ms: 0,
+        });
+      }
       const t0 = performance.now();
       const r = await nim.compile(source, { outFile: `/workspace/${path}` });
       reply(cb, { ok: !!r.ok, stderr: r.stderr || '', stdout: r.stdout || '', ms: Math.round(performance.now() - t0) });
@@ -433,16 +583,44 @@ window.IdeToolchain = {
       building = true;
       const t0 = performance.now();
       try {
+        let runPath = path;
+        let runSource = source;
+        let resolvedPath = '';
+        if (isNativeServerNim(source)) {
+          const projectFiles = await workspaceFiles();
+          const wasmNimPaths = new Set();
+          const fileMap = new Map();
+          for (const f of projectFiles) {
+            if (f.path.endsWith('.nim') && f.data) {
+              const txt = dec.decode(f.data);
+              if (!isNativeServerNim(txt)) {
+                wasmNimPaths.add(f.path);
+                fileMap.set(f.path, txt);
+              }
+            }
+          }
+          const clientEntry = findBindwebClientEntry(projectFiles, wasmNimPaths);
+          if (!clientEntry) {
+            renderNativeServerNotice(outputEl, path);
+            log(`run: ${path} is a native Nim server (run natively with: nim c -r ${path})`, 'info');
+            status('Native server module', 'ok');
+            return reply(cb, { ok: true, skippedNative: true, seconds: '0.0', stage: 'native', raw: '' });
+          }
+          log(`run: ${path} is a native Nim server (run natively with: nim c -r ${path}) — previewing BindWeb WASM client ${clientEntry}`, 'info');
+          runPath = clientEntry;
+          runSource = fileMap.get(clientEntry);
+          resolvedPath = clientEntry;
+        }
         outputEl.innerHTML = '';
-        status(`Running ${path}…`, 'busy');
+        status(`Running ${runPath}…`, 'busy');
         const r = await compileAndRun({
-          source, outFile: `/workspace/${path}`, nim, compiler: await getCompiler(),
+          source: runSource, outFile: `/workspace/${runPath}`, nim, compiler: await getCompiler(),
           optimize: OPTIMIZE_LEVELS.includes(optimize) && optimize ? optimize : null,
           runtime: { createBindwebRunner }, outputEl, onLog: log,
         });
         const seconds = ((performance.now() - t0) / 1000).toFixed(1);
         status(r.ok ? `Running — compiled in ${seconds}s` : 'Run failed', r.ok ? 'ok' : 'err');
-        reply(cb, { ok: !!r.ok, seconds, ...compileSummary(r) });
+        reply(cb, { ok: !!r.ok, seconds, resolvedPath, ...compileSummary(r) });
       } catch (e) {
         status('Run failed', 'err');
         fail(cb, e);
@@ -512,6 +690,50 @@ window.IdeToolchain = {
     })().catch((e) => fail(cb, e));
   },
 
+  readMediaUrl(path, cb) {
+    (async () => {
+      if (mediaUrls.has(path)) return reply(cb, { ok: true, url: mediaUrls.get(path) });
+      const bytes = await readMediaBytes(path);
+      if (!bytes) return reply(cb, { ok: false, error: 'not found' });
+      if (mediaUrls.has(path)) return reply(cb, { ok: true, url: mediaUrls.get(path) });
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaMimeFor(path) }));
+      mediaUrls.set(path, url);
+      reply(cb, { ok: true, url });
+    })().catch((e) => fail(cb, e));
+  },
+  uploadMedia(fileList, base, cb) {
+    uploadMediaFiles(fileList, base).then((done) => reply(cb, done), (e) => fail(cb, e));
+  },
+  downloadMedia(path, cb) {
+    (async () => {
+      const bytes = await readMediaBytes(path);
+      if (!bytes) return reply(cb, { ok: false, error: 'not found' });
+      const blob = new Blob([bytes], { type: mediaMimeFor(path) });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = String(path).split('/').pop() || 'download';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      reply(cb, { ok: true });
+    })().catch((e) => fail(cb, e));
+  },
+  bindMediaDrop(el, base, cb) {
+    if (!el || typeof el.addEventListener !== 'function') return;
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    el.addEventListener('dragenter', (e) => { stop(e); el.classList.add('drag-over'); });
+    el.addEventListener('dragover', (e) => { stop(e); el.classList.add('drag-over'); });
+    el.addEventListener('dragleave', (e) => {
+      if (e.target === el) el.classList.remove('drag-over');
+    });
+    el.addEventListener('drop', (e) => {
+      stop(e);
+      el.classList.remove('drag-over');
+      const fl = e.dataTransfer && e.dataTransfer.files;
+      if (!fl || !fl.length) return;
+      uploadMediaFiles(fl, base).then((done) => reply(cb, done), (err) => fail(cb, err));
+    });
+  },
+
   readClipboard(cb) {
     if (!navigator.clipboard || !navigator.clipboard.readText) return reply(cb, null);
     navigator.clipboard.readText().then((t) => reply(cb, t), () => reply(cb, null));
@@ -546,6 +768,7 @@ window.IdeToolchain = {
       if (serverMode()) {
         lsSet(PROJECT_KEY, JSON.stringify({ kind: 'browser' }));
         lsSet('nimide.layout', null);
+        if (spec.entry) lsSet('nimide.entryAfterLoad', spec.entry);
         const diag = spec.diagramUrl || (spec.openDiagram ? 'diagram://routes' : '');
         lsSet('nimide.openAfterLoad', diag || spec.entry || list[0].path);
         reply(cb, { ok: true, reloaded: true, count: list.length });
